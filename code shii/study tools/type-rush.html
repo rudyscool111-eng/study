@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>TYPE RUSH</title>
+<style>
+  body{margin:0;background:#0b0b1a;color:#fff;font-family:Arial,sans-serif;text-align:center;user-select:none}
+  h1{font-size:64px;margin:30px 0 10px;background:linear-gradient(90deg,#0ff,#f0f,#ff0);-webkit-background-clip:text;color:transparent}
+  button{font-size:22px;padding:14px 34px;margin:8px;border:0;border-radius:10px;cursor:pointer;font-weight:bold;color:#000}
+  #easy{background:#4f4}#medium{background:#fd3}#hard{background:#f84}#insane{background:#f35;color:#fff}
+  #hud{display:flex;justify-content:space-around;font-size:24px;margin:15px auto;max-width:800px}
+  #field{position:relative;width:800px;height:420px;margin:0 auto;border:3px solid #0ff;border-radius:10px;overflow:hidden;background:#10102a;box-shadow:0 0 25px #0ff6}
+  .w{position:absolute;font-size:24px;font-weight:bold;padding:4px 10px;border-radius:6px;background:#223;white-space:nowrap}
+  .w.t{outline:2px solid #ff0}
+  .w b{color:#0f8}
+  #inp{margin-top:15px;font-size:28px;padding:10px;width:360px;text-align:center;border-radius:8px;border:3px solid #f0f;background:#111;color:#fff;outline:none}
+  #msg{margin-top:10px;color:#aaa}
+  .hidden{display:none}
+</style>
+</head>
+<body><a data-back href="../index.html" style="position:fixed;top:10px;left:10px;z-index:2147483647;padding:8px 14px;background:#222;color:#fff;font:bold 14px sans-serif;border-radius:8px;text-decoration:none;border:1px solid #fff;opacity:.9">&larr; Back</a>
+<h1>TYPE RUSH</h1>
+<div id="menu">
+  <p>Type the falling words and press nothing — they clear automatically. Don't let them hit the bottom!</p>
+  <button id="easy">EASY</button><button id="medium">MEDIUM</button><button id="hard">HARD</button><button id="insane">INSANE</button>
+  <p id="best"></p>
+</div>
+<div id="game" class="hidden">
+  <div id="hud"><span id="sc">Score: 0</span><span id="lv">Lives: ♥♥♥</span><span id="st">Streak: 0</span><span id="wpm">WPM: 0</span></div>
+  <div id="field"></div>
+  <input id="inp" autocomplete="off" spellcheck="false" placeholder="type here...">
+  <div id="msg"></div>
+</div>
+<script>
+const WORDS = {
+  easy: "cat dog sun run fun red big hat sit map cup pen box sky top car bus bed egg fly joy key log net owl pig ray toy win zoo ant bee cow".split(' '),
+  medium: "planet jungle rocket purple basket window castle dragon silver pirate shadow garden monkey turtle bridge candle forest wizard cookie pencil".split(' '),
+  hard: "adventure keyboard mountain chocolate telescope dinosaur butterfly lightning crocodile fantastic spaceship wonderful treasure champion backpack".split(' '),
+  insane: "extraordinary kaleidoscope onomatopoeia mischievous catastrophe hippopotamus archaeologist claustrophobia quarantine jurisdiction rhythmically pneumonia".split(' ')
+};
+// speed = px/frame base, gap = frames between spawns
+const CFG = {
+  easy:{speed:.5,gap:110,lives:5}, medium:{speed:.8,gap:85,lives:4},
+  hard:{speed:1.1,gap:65,lives:3}, insane:{speed:1.5,gap:50,lives:3}
+};
+const $ = id => document.getElementById(id);
+const field = $('field'), inp = $('inp');
+let diff, words, score, lives, streak, frame, running, chars, startT, target;
+
+for(const d in CFG){
+  $(d).onclick = () => start(d);
+}
+function showBest(){
+  $('best').textContent = Object.keys(CFG).map(d => d.toUpperCase() + ': ' + (localStorage['tr_' + d] || 0)).join('   ');
+}
+showBest();
+
+function start(d){
+  diff = d; words = []; score = 0; streak = 0; frame = 0; chars = 0; target = null;
+  lives = CFG[d].lives; startT = Date.now(); running = true;
+  field.innerHTML = ''; $('menu').classList.add('hidden'); $('game').classList.remove('hidden');
+  $('msg').textContent = ''; inp.value = ''; inp.focus(); hud();
+  requestAnimationFrame(loop);
+}
+function hud(){
+  $('sc').textContent = 'Score: ' + score;
+  $('lv').textContent = 'Lives: ' + '♥'.repeat(lives);
+  $('st').textContent = 'Streak: ' + streak;
+  const mins = (Date.now() - startT) / 60000;
+  $('wpm').textContent = 'WPM: ' + Math.round(chars / 5 / Math.max(mins, 0.05));
+}
+function spawn(){
+  const list = WORDS[diff], text = list[Math.floor(Math.random() * list.length)];
+  const el = document.createElement('div'); el.className = 'w';
+  const x = Math.random() * (800 - text.length * 16 - 30);
+  const w = {text, el, x, y: -30, vy: CFG[diff].speed * (0.8 + Math.random() * 0.5) * (1 + score / 4000)};
+  el.style.left = x + 'px'; el.textContent = text;
+  field.appendChild(el); words.push(w);
+}
+function render(w){
+  const typed = inp.value;
+  w.el.innerHTML = w === target ? '<b>' + w.text.slice(0, typed.length) + '</b>' + w.text.slice(typed.length) : w.text;
+  w.el.classList.toggle('t', w === target);
+}
+function loop(){
+  if(!running) return;
+  frame++;
+  if(frame % Math.max(25, CFG[diff].gap - Math.floor(frame / 600)) === 0) spawn();
+  for(const w of words){
+    w.y += w.vy; w.el.style.top = w.y + 'px';
+    if(w.y > 380){
+      w.dead = true; w.el.remove(); lives--; streak = 0;
+      if(w === target){ target = null; inp.value = ''; }
+      field.style.boxShadow = '0 0 40px #f00'; setTimeout(() => field.style.boxShadow = '', 150);
+    }
+  }
+  words = words.filter(w => !w.dead);
+  if(lives <= 0) return end();
+  if(frame % 20 === 0) hud();
+  requestAnimationFrame(loop);
+}
+inp.addEventListener('input', () => {
+  if(!running) return;
+  const v = inp.value.trim().toLowerCase();
+  const prev = target;
+  if(!target || !target.text.startsWith(v)){
+    // pick the lowest matching word
+    target = words.filter(w => v && w.text.startsWith(v)).sort((a, b) => b.y - a.y)[0] || null;
+    if(!target && v){ streak = 0; inp.style.borderColor = '#f33'; setTimeout(() => inp.style.borderColor = '', 150); }
+  }
+  if(prev && prev !== target) render(prev);
+  if(target){
+    if(v === target.text){
+      chars += v.length; streak++;
+      score += v.length * 10 * (1 + Math.floor(streak / 5));
+      target.dead = true; target.el.remove(); words = words.filter(w => w !== target);
+      target = null; inp.value = ''; hud();
+    } else render(target);
+  }
+});
+function end(){
+  running = false;
+  const key = 'tr_' + diff;
+  const nb = score > (+localStorage[key] || 0);
+  if(nb) localStorage[key] = score;
+  hud(); showBest();
+  field.innerHTML = '<h2 style="margin-top:130px;font-size:48px">GAME OVER</h2><p style="font-size:26px">Score: ' + score +
+    (nb ? ' — NEW BEST!' : '') + '</p><button onclick="back()" style="background:#0ff">Choose difficulty</button>';
+}
+function back(){ $('game').classList.add('hidden'); $('menu').classList.remove('hidden'); }
+</script>
+</body>
+</html>

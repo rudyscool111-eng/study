@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>NEON RUSH</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:Arial,sans-serif;cursor:none}
+  canvas{display:block}
+</style>
+</head>
+<body><a data-back href="../index.html" style="position:fixed;top:10px;left:10px;z-index:2147483647;padding:8px 14px;background:#222;color:#fff;font:bold 14px sans-serif;border-radius:8px;text-decoration:none;border:1px solid #fff;opacity:.9">&larr; Back</a>
+<canvas id="c"></canvas>
+<script>
+const c = document.getElementById('c'), g = c.getContext('2d');
+let W, H;
+function resize(){ W = c.width = innerWidth; H = c.height = innerHeight; }
+addEventListener('resize', resize); resize();
+
+// ---- sound ----
+let ac;
+function beep(freq, dur = 0.1, type = 'square', vol = 0.1){
+  if(!ac) return;
+  const o = ac.createOscillator(), v = ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  v.gain.setValueAtTime(vol, ac.currentTime);
+  v.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + dur);
+  o.connect(v); v.connect(ac.destination);
+  o.start(); o.stop(ac.currentTime + dur);
+}
+
+// ---- state ----
+const mouse = {x: 0, y: 0, down: false};
+let state = 'menu', score, combo, comboT, lives, shake, hue, time, best = +localStorage.nrBest || 0;
+let player, bullets, enemies, orbs, parts, texts, spawnT, shootT, power;
+
+function reset(){
+  score = 0; combo = 1; comboT = 0; lives = 3; shake = 0; hue = 0; time = 0;
+  player = {x: W/2, y: H/2, r: 14, inv: 0};
+  bullets = []; enemies = []; orbs = []; parts = []; texts = [];
+  spawnT = 0; shootT = 0; power = 0;
+}
+
+addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+addEventListener('mousedown', () => {
+  if(!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+  if(state !== 'play'){ reset(); state = 'play'; }
+  mouse.down = true;
+});
+addEventListener('mouseup', () => mouse.down = false);
+addEventListener('touchstart', e => { mouse.x = e.touches[0].clientX; mouse.y = e.touches[0].clientY; mouse.down = true;
+  if(!ac) ac = new AudioContext(); if(state !== 'play'){ reset(); state = 'play'; } });
+addEventListener('touchmove', e => { mouse.x = e.touches[0].clientX; mouse.y = e.touches[0].clientY; });
+addEventListener('touchend', () => mouse.down = false);
+
+function burst(x, y, n, col, spd = 6){
+  for(let i = 0; i < n; i++){
+    const a = Math.random() * 6.283, s = Math.random() * spd;
+    parts.push({x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s, life: 1, col});
+  }
+}
+function popText(x, y, t, col){ texts.push({x, y, t, life: 1, col}); }
+
+function spawnEnemy(){
+  const side = Math.floor(Math.random() * 4);
+  let x, y;
+  if(side === 0){ x = Math.random()*W; y = -30; }
+  else if(side === 1){ x = W+30; y = Math.random()*H; }
+  else if(side === 2){ x = Math.random()*W; y = H+30; }
+  else { x = -30; y = Math.random()*H; }
+  const big = Math.random() < 0.15;
+  enemies.push({x, y, r: big ? 30 : 15, hp: big ? 4 : 1, sp: (1 + Math.random() + time/60) * (big ? 0.6 : 1), h: Math.random()*360, big});
+}
+
+function update(){
+  time += 1/60; hue = (hue + 1) % 360;
+  // player eases toward mouse
+  player.x += (mouse.x - player.x) * 0.2;
+  player.y += (mouse.y - player.y) * 0.2;
+  if(player.inv > 0) player.inv--;
+
+  // shooting auto-aims at nearest enemy while mouse held; power-up = spread
+  shootT--;
+  if(mouse.down && shootT <= 0 && enemies.length){
+    shootT = power > 0 ? 5 : 9;
+    let t = enemies[0], bd = 1e9;
+    for(const e of enemies){ const d = (e.x-player.x)**2 + (e.y-player.y)**2; if(d < bd){ bd = d; t = e; } }
+    const a = Math.atan2(t.y - player.y, t.x - player.x);
+    const spread = power > 0 ? [-0.25, 0, 0.25] : [0];
+    for(const s of spread) bullets.push({x: player.x, y: player.y, vx: Math.cos(a+s)*14, vy: Math.sin(a+s)*14});
+    beep(500 + Math.random()*200, 0.05, 'square', 0.04);
+  }
+  if(power > 0) power--;
+
+  for(const b of bullets){ b.x += b.vx; b.y += b.vy; }
+  bullets = bullets.filter(b => b.x > -20 && b.x < W+20 && b.y > -20 && b.y < H+20);
+
+  spawnT--;
+  if(spawnT <= 0){ spawnEnemy(); spawnT = Math.max(8, 40 - time*0.6); }
+
+  for(const e of enemies){
+    const a = Math.atan2(player.y - e.y, player.x - e.x);
+    e.x += Math.cos(a) * e.sp; e.y += Math.sin(a) * e.sp;
+  }
+
+  // bullet hits
+  for(const e of enemies) for(const b of bullets){
+    if(!b.dead && (e.x-b.x)**2 + (e.y-b.y)**2 < (e.r+4)**2){
+      b.dead = true; e.hp--; burst(b.x, b.y, 3, `hsl(${e.h},100%,60%)`, 3);
+      if(e.hp <= 0 && !e.dead){
+        e.dead = true;
+        comboT = 120; combo = Math.min(combo + 1, 50);
+        const pts = (e.big ? 50 : 10) * combo;
+        score += pts; shake = e.big ? 18 : 6;
+        burst(e.x, e.y, e.big ? 60 : 25, `hsl(${e.h},100%,60%)`, e.big ? 10 : 7);
+        popText(e.x, e.y, '+' + pts, '#fff');
+        beep(200 + combo*15, 0.15, 'sawtooth', 0.08);
+        const drops = e.big ? 4 : (Math.random() < 0.3 ? 1 : 0);
+        for(let i = 0; i < drops; i++) orbs.push({x: e.x, y: e.y, vx: (Math.random()-.5)*6, vy: (Math.random()-.5)*6, pu: Math.random() < 0.15});
+      }
+    }
+  }
+  bullets = bullets.filter(b => !b.dead);
+  enemies = enemies.filter(e => !e.dead);
+
+  // orbs get sucked toward player
+  for(const o of orbs){
+    const d = Math.hypot(player.x-o.x, player.y-o.y);
+    const pull = d < 160 ? 0.8 : 0.02;
+    o.vx += (player.x-o.x)/d * pull; o.vy += (player.y-o.y)/d * pull;
+    o.vx *= 0.95; o.vy *= 0.95; o.x += o.vx; o.y += o.vy;
+    if(d < 22){
+      o.got = true;
+      if(o.pu){ power = 400; popText(o.x, o.y, 'TRIPLE SHOT!', '#0ff'); beep(900, 0.3, 'sine', 0.1); }
+      else { score += 5 * combo; comboT = 120; beep(800 + combo*10, 0.06, 'sine', 0.06); }
+      burst(o.x, o.y, 8, '#ff0', 4);
+    }
+  }
+  orbs = orbs.filter(o => !o.got);
+
+  // enemy hits player
+  if(!player.inv) for(const e of enemies){
+    if(Math.hypot(e.x-player.x, e.y-player.y) < e.r + player.r){
+      lives--; player.inv = 90; shake = 30; combo = 1;
+      burst(player.x, player.y, 50, '#f44', 10);
+      for(const en of enemies) if(Math.hypot(en.x-player.x, en.y-player.y) < 200) en.dead = true;
+      beep(80, 0.5, 'sawtooth', 0.2);
+      if(lives <= 0){ state = 'over'; if(score > best){ best = score; localStorage.nrBest = best; } }
+      break;
+    }
+  }
+  enemies = enemies.filter(e => !e.dead);
+
+  if(comboT > 0 && --comboT === 0) combo = 1;
+  for(const p of parts){ p.x += p.vx; p.y += p.vy; p.vx *= 0.96; p.vy *= 0.96; p.life -= 0.025; }
+  parts = parts.filter(p => p.life > 0);
+  for(const t of texts){ t.y -= 1; t.life -= 0.02; }
+  texts = texts.filter(t => t.life > 0);
+  shake *= 0.9;
+}
+
+function draw(){
+  g.setTransform(1,0,0,1,0,0);
+  g.fillStyle = `rgba(5,0,15,0.3)`; g.fillRect(0, 0, W, H);
+  g.translate((Math.random()-.5)*shake, (Math.random()-.5)*shake);
+  g.globalCompositeOperation = 'lighter';
+
+  // pulsing grid
+  g.strokeStyle = `hsla(${hue},100%,50%,0.08)`; g.lineWidth = 1;
+  const gs = 60, off = (time*30) % gs;
+  for(let x = -gs + off; x < W + gs; x += gs){ g.beginPath(); g.moveTo(x,0); g.lineTo(x,H); g.stroke(); }
+  for(let y = -gs + off; y < H + gs; y += gs){ g.beginPath(); g.moveTo(0,y); g.lineTo(W,y); g.stroke(); }
+
+  if(state === 'play' || state === 'over'){
+    g.shadowBlur = 20;
+    for(const e of enemies){
+      g.shadowColor = g.strokeStyle = `hsl(${e.h},100%,60%)`; g.lineWidth = 3;
+      g.beginPath();
+      const sides = e.big ? 6 : 4, rot = time*2 + e.h;
+      for(let i = 0; i <= sides; i++){
+        const a = rot + i/sides*6.283;
+        g.lineTo(e.x + Math.cos(a)*e.r, e.y + Math.sin(a)*e.r);
+      }
+      g.stroke();
+    }
+    g.fillStyle = g.shadowColor = '#ff0';
+    for(const b of bullets){ g.beginPath(); g.arc(b.x, b.y, 4, 0, 6.283); g.fill(); }
+    for(const o of orbs){
+      g.fillStyle = g.shadowColor = o.pu ? '#0ff' : '#ff0';
+      g.beginPath(); g.arc(o.x, o.y, o.pu ? 9 : 5, 0, 6.283); g.fill();
+    }
+    for(const p of parts){
+      g.globalAlpha = p.life; g.fillStyle = p.col; g.fillRect(p.x, p.y, 3, 3);
+    }
+    g.globalAlpha = 1;
+    if(state === 'play' && (player.inv % 8 < 4)){
+      g.shadowColor = g.strokeStyle = power > 0 ? '#0ff' : `hsl(${hue},100%,70%)`; g.lineWidth = 3;
+      g.beginPath(); g.arc(player.x, player.y, player.r, 0, 6.283); g.stroke();
+      g.beginPath(); g.arc(player.x, player.y, 4, 0, 6.283); g.stroke();
+    }
+    g.shadowBlur = 0;
+    g.globalCompositeOperation = 'source-over';
+    for(const t of texts){
+      g.globalAlpha = t.life; g.fillStyle = t.col; g.font = 'bold 22px Arial'; g.textAlign = 'center';
+      g.fillText(t.t, t.x, t.y);
+    }
+    g.globalAlpha = 1;
+    // HUD
+    g.textAlign = 'left'; g.fillStyle = '#fff'; g.font = 'bold 28px Arial';
+    g.fillText('SCORE ' + score, 20, 40);
+    g.fillStyle = `hsl(${hue},100%,70%)`; g.font = `bold ${24 + Math.min(combo, 20)}px Arial`;
+    g.fillText('x' + combo + ' COMBO', 20, 80);
+    g.fillStyle = '#f55'; g.font = 'bold 28px Arial'; g.textAlign = 'right';
+    g.fillText('♥'.repeat(Math.max(lives, 0)), W - 20, 40);
+    g.fillStyle = '#aaa'; g.font = '16px Arial'; g.fillText('BEST ' + best, W - 20, 65);
+  }
+
+  g.globalCompositeOperation = 'source-over';
+  g.textAlign = 'center';
+  if(state !== 'play'){
+    g.fillStyle = `hsl(${hue},100%,65%)`; g.font = 'bold 90px Arial';
+    g.fillText(state === 'menu' ? 'NEON RUSH' : 'GAME OVER', W/2, H/2 - 40);
+    g.fillStyle = '#fff'; g.font = '26px Arial';
+    if(state === 'over') g.fillText('Score: ' + score + '   Best: ' + best, W/2, H/2 + 10);
+    g.fillText('Click to ' + (state === 'menu' ? 'start' : 'play again'), W/2, H/2 + 55);
+    if(state === 'menu'){
+      g.font = '18px Arial'; g.fillStyle = '#aaa';
+      g.fillText('Move mouse to dodge. Hold click to auto-fire. Chain kills for combos. Grab cyan orbs for triple shot.', W/2, H/2 + 95);
+    }
+  }
+  // crosshair
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(mouse.x, mouse.y, 3, 0, 6.283); g.fill();
+}
+
+reset();
+(function loop(){
+  if(state === 'play') update();
+  else { hue = (hue + 1) % 360; time += 1/60; shake *= 0.9; for(const p of parts){ p.x += p.vx; p.y += p.vy; p.life -= 0.025; } parts = parts.filter(p => p.life > 0); }
+  draw();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
